@@ -1,16 +1,14 @@
 """Связующий модуль игрового помощника Tatarin-AI.
 
-Модуль объединяет допустимые ходы, подсказку стратегии, сведения
-об известных картах и русское отображение карт. Он помогает игроку
-принимать решение, но не играет вместо человека и не угадывает скрытые карты.
+Объединяет правила допустимого хода, базовую стратегию, анализ известных
+карт и русское отображение. Не получает доступ к закрытым картам соперников.
 """
 
-from cards import Card, parse_card, parse_cards
+from cards import Card, parse_card, parse_cards, RANK_NAMES
 from game_analyzer import GameAnalyzer
 from strategy import legal_cards, recommend_move, trick_winner
 
 
-# Формы мастей для естественного русского названия карты.
 SUIT_NAME_FOR_CARD = {
     "C": "треф",
     "S": "пик",
@@ -20,21 +18,20 @@ SUIT_NAME_FOR_CARD = {
 
 
 def russian_card_name(value):
-    """Возвращает название карты в естественной русской форме."""
+    """Возвращает короткое русское название карты с мастью."""
     card = parse_card(value)
-    from cards import RANK_NAMES
     return f"{RANK_NAMES[card.rank]} {SUIT_NAME_FOR_CARD[card.suit]}"
 
 
 class AIBattleAssistant:
-    """Помощник для анализа текущего хода и взятки."""
+    """Помощник для анализа руки и текущей взятки."""
 
     def __init__(self, hand, played=None, deck_size=32, opponent_hand_size=8):
-        # Преобразуем руку в проверенные объекты карт.
+        # Приводим карты к единому формату и проверяем повторы.
         self.hand = parse_cards(hand)
         self.played = [parse_card(card) for card in (played or [])]
 
-        # Анализатор проверяет размер колоды, повторы и известные карты.
+        # Используем фактические имена параметров GameAnalyzer из game_analyzer.py.
         self.analyzer = GameAnalyzer(
             [card.code for card in self.hand],
             [card.code for card in self.played],
@@ -43,51 +40,57 @@ class AIBattleAssistant:
         )
 
     def legal_options(self, led_suit=None):
-        """Возвращает разрешённые карты в виде объектов Card."""
-        codes = legal_cards(
-            [card.code for card in self.hand],
-            led_suit=led_suit,
-        )
+        """Возвращает допустимые карты в виде объектов Card."""
+        codes = legal_cards([card.code for card in self.hand], led_suit=led_suit)
         return [Card(code) for code in codes]
 
     def recommend(self, led_suit=None, partner_winning=False):
-        """Возвращает подсказку с кодом карты и понятным русским текстом."""
+        """Возвращает карту-подсказку и объяснение на русском языке."""
         result = recommend_move(
             [card.code for card in self.hand],
             led_suit=led_suit,
             partner_winning=partner_winning,
         )
         card = Card(result["card"])
-
-        if partner_winning:
-            reason = "Партнёр уже выигрывает взятку: постарайтесь сохранить сильные карты."
-        else:
-            reason = "Базовая подсказка: выбрана карта с небольшой игровой ценностью."
-
         return {
             "card": card.code,
             "card_name": russian_card_name(card),
             "display": card.display,
             "text": f"Рекомендуется сыграть: {russian_card_name(card)} ({card.display}).",
-            "reason": reason,
+            "reason": result["reason"],
             "legal_cards": [item.code for item in self.legal_options(led_suit)],
         }
 
     def analyze(self):
-        """Возвращает краткую сводку по руке и неизвестным картам."""
+        """Формирует сводку через метод summary() анализатора."""
         result = self.analyzer.summary()
-        result["hand_names"] = [russian_card_name(code) for code in result["hand"]]
-        result["unknown_count"] = len(result["unknown"])
-        return result
+        unknown = list(result["unknown"])
+        hand_codes = [card.code for card in self.hand]
+        return {
+            "hand": hand_codes,
+            "hand_names": [russian_card_name(code) for code in hand_codes],
+            "played": [card.code for card in self.played],
+            "unknown": unknown,
+            "unknown_count": len(unknown),
+            "opponent_cards_assumed": self.analyzer.opponent_hand_size,
+            "jack_probability": result["probability_any_jack"],
+            "hand_points": result["hand_points"],
+            "text": (
+                f"Неизвестных карт: {len(unknown)}. "
+                f"Очков в руке: {result['hand_points']}. "
+                f"Вероятность хотя бы одного неизвестного валета "
+                f"в условной руке соперника: {result['probability_any_jack']:.1%}."
+            ),
+        }
 
     @staticmethod
     def winner(plays, led_suit):
-        """Определяет номер/идентификатор победителя текущей взятки."""
+        """Возвращает идентификатор игрока, выигравшего взятку."""
         return trick_winner(plays, led_suit)
 
     @staticmethod
     def winner_text(plays, led_suit):
-        """Формирует русское описание карты, выигравшей взятку."""
+        """Возвращает русское описание победителя и его карты."""
         winner_id = trick_winner(plays, led_suit)
         winning_card = next(card for player, card in plays if player == winner_id)
         card = Card(winning_card)
@@ -99,4 +102,4 @@ class AIBattleAssistant:
         }
 
 
-__all__ = ["AIBattleAssistant"]
+__all__ = ["AIBattleAssistant", "russian_card_name"]
